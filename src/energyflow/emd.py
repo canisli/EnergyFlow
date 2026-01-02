@@ -53,7 +53,12 @@ import time
 import warnings
 
 import numpy as np
-import wasserstein
+
+# try to import wasserstein
+try:
+    import wasserstein
+except ImportError:
+    wasserstein = None
 
 # try to import POT
 try:
@@ -78,6 +83,13 @@ __all__ = [
 #                periodic_phi=False, mask=False, return_flow=False,
 #                n_iter_max=100000,
 #                epsilon_large_factor=10000.0, epsilon_small_factor=1.0)
+def _check_wasserstein():
+    if wasserstein is None:
+        raise ImportError(
+            "The 'wasserstein' package is required for EMD functionality. "
+            "Install it with: pip install wasserstein"
+        )
+
 def emd(ev0, ev1, dists=None, R=1.0, beta=1.0, norm=False, gdim=None, dtype='float64',
                   periodic_phi=False, mask=False, return_flow=False,
                   n_iter_max=100000,
@@ -160,6 +172,8 @@ def emd(ev0, ev1, dists=None, R=1.0, beta=1.0, norm=False, gdim=None, dtype='flo
         entry is the amount of `pT` that flows between particle i in `ev0`
         and particle j in `ev1`.
     """
+
+    _check_wasserstein()
 
     # warn about old kwargs
     old_kwargs = {'measure', 'coords', 'phi_col', 'empty_policy'}
@@ -325,6 +339,8 @@ def emds(events0, events1=None, R=1.0, beta=1.0, norm=False, gdim=None, dtype='f
         len(events0))` and the array will be symmetric, otherwise it will
         have shape `(len(events0), len(events1))`.
     """
+
+    _check_wasserstein()
 
     # warn about old kwargs
     old_kwargs = {'X0', 'X1', 'measure', 'coords', 'phi_col', 'empty_policy'}

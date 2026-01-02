@@ -136,6 +136,8 @@ class Measure(object, metaclass=ABCMeta):
     def __new__(cls, *args, **kwargs):
         if cls is Measure:
             measure = args[0]
+            if measure == 'kinematic':
+                return super(Measure, cls).__new__(KinematicMeasure)
             if 'hadr' in measure:
                 return super(Measure, cls).__new__(HadronicMeasure.factory(measure))
             if 'ee' in measure:
@@ -501,3 +503,77 @@ class EEEFMMeasure(EEMeasure):
         Es, constituents = super(EEEFMMeasure, self).pseudojet(arg)
         p4s = np.asarray([[c.e(), c.px(), c.py(), c.pz()] for c in constituents])
         return self._z_func(Es), self._phat_func(Es, p4s)
+
+###############################################################################
+# KinematicMeasure
+###############################################################################
+
+class KinematicMeasure(Measure):
+    r"""Lorentz-invariant kinematic measure with $z_i=1$ and 
+    $\theta_{ij}=(p_i+p_j)^2$ (Mandelstam invariant).
+    
+    This measure computes the full Mandelstam invariant for pairs of particles:
+    $(p_i + p_j)^2 = m_i^2 + m_j^2 + 2p_i \cdot p_j$
+    
+    where $p_i \cdot p_j = E_i E_j - \vec{p}_i \cdot \vec{p}_j$ using the 
+    $(+,-,-,-)$ metric convention.
+    """
+
+    subslicing = None
+
+    def __init__(self, *args, **kwargs):
+        # Override normed to False since z_i = 1
+        kwargs['normed'] = False
+        super(KinematicMeasure, self).__init__(*args, **kwargs)
+        
+        # Default to epxpypz coordinates
+        if self.coords is None:
+            self.coords = 'epxpypz'
+        self.epxpypz = (self.coords == 'epxpypz')
+
+    def array_handler(self, dim):
+        if dim < 2:
+            raise ValueError('second dimension of arg must be >= 2')
+        if not self.epxpypz and dim not in [3, 4]:
+            raise ValueError('ptyphim coords only work with inputs of dimension 3 or 4')
+        # Always use 4D metric since we convert to 4-vectors for Mandelstam calculation
+        # For epxpypz with dim != 4, use the actual dimension
+        if self.epxpypz:
+            self.metric = flat_metric(dim)
+        else:
+            # ptyphim will be converted to 4-vectors
+            self.metric = flat_metric(4)
+        return self._kinematic_eval
+
+    def _mandelstam_matrix(self, p4s):
+        """Compute (p_i + p_j)² for all particle pairs.
+        
+        Uses the formula: (p_i + p_j)² = m_i² + m_j² + 2p_i·p_j
+        with the (+,-,-,-) metric convention.
+        """
+        # Mass squared for each particle: m² = p·p = E² - |p|²
+        m2 = np.einsum('ij,ij,j->i', p4s, p4s, self.metric)
+        
+        # Dot product matrix: 2 * p_i · p_j
+        dot_matrix = 2 * np.einsum('ik,jk,k->ij', p4s, p4s, self.metric)
+        
+        # (p_i + p_j)² = m_i² + m_j² + 2p_i·p_j
+        return m2[:, np.newaxis] + m2[np.newaxis, :] + dot_matrix
+
+    def _kinematic_eval(self, arg):
+        """Evaluate kinematic measure on array input."""
+        if not self.epxpypz:
+            arg = np.atleast_2d(p4s_from_ptyphims(arg))
+            # Ensure metric matches the converted 4-vector dimension
+            self.metric = flat_metric(4)
+        
+        # z_i = 1 for all particles
+        zs = np.ones(len(arg))
+        
+        # theta_ij = (p_i + p_j)²
+        thetas = self._mandelstam_matrix(arg)
+        
+        return zs, thetas
+
+    def pseudojet(self, arg):
+        raise NotImplementedError

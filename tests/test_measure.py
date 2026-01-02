@@ -152,3 +152,82 @@ def test_measure_list_input(measure, event, check_input):
         assert check_input
         assert epsilon_diff(nd0, list0, 10**-14)
         assert epsilon_diff(nd1, list1, 10**-14)
+
+@pytest.mark.measure
+@pytest.mark.parametrize('event', ef.gen_random_events(3, 15, dim=4, mass='random', rng=np.random.default_rng(seed=1234567890)))
+def test_measure_kinematic_p4s(event):
+    """Test kinematic measure with z_i=1 and θ_ij=(p_i+p_j)² (Mandelstam invariant)."""
+    print(f"\n  Running kinematic p4s test with event shape {event.shape}")
+    M = len(event)
+    
+    # compute using the energyflow package
+    kmeas = ef.Measure('kinematic')
+    kzs, kthetas = kmeas.evaluate(event)
+    
+    # compute manually: z_i = 1 for all particles
+    zs = np.ones(M)
+    
+    # compute manually: θ_ij = (p_i + p_j)² = m_i² + m_j² + 2p_i·p_j
+    # using (+,-,-,-) metric
+    metric = np.array([1, -1, -1, -1])
+    
+    # mass squared for each particle: m² = E² - px² - py² - pz²
+    m2 = np.array([np.sum(event[i] * event[i] * metric) for i in range(M)])
+    
+    # compute θ_ij matrix
+    thetas = np.zeros((M, M))
+    for i in range(M):
+        for j in range(M):
+            # p_i · p_j = E_i*E_j - px_i*px_j - py_i*py_j - pz_i*pz_j
+            dot_ij = np.sum(event[i] * event[j] * metric)
+            # (p_i + p_j)² = m_i² + m_j² + 2*p_i·p_j
+            thetas[i, j] = m2[i] + m2[j] + 2 * dot_ij
+    
+    assert epsilon_diff(kzs, zs, 10**-14)
+    assert epsilon_diff(kthetas, thetas, 10**-12)
+
+@pytest.mark.measure
+@pytest.mark.parametrize('event', [np.vstack(event).T for event in ptyphis])
+def test_measure_kinematic_ptyphi(event):
+    """Test kinematic measure with ptyphim coordinates."""
+    print(f"\n  Running kinematic ptyphi test with event shape {event.shape}")
+    M = len(event)
+    
+    # compute using the energyflow package (with ptyphim coords)
+    kmeas = ef.Measure('kinematic', coords='ptyphim')
+    kzs, kthetas = kmeas.evaluate(event)
+    
+    # convert to p4s manually for comparison
+    # ptyphim format: [pt, y, phi] or [pt, y, phi, m]
+    if event.shape[1] == 3:
+        pts, ys, phis = event[:, 0], event[:, 1], event[:, 2]
+        ms = np.zeros(M)  # massless
+    else:
+        pts, ys, phis, ms = event[:, 0], event[:, 1], event[:, 2], event[:, 3]
+    
+    # convert to [E, px, py, pz]
+    p4s = np.zeros((M, 4))
+    for i in range(M):
+        pt, y, phi, m = pts[i], ys[i], phis[i], ms[i] if event.shape[1] == 4 else 0
+        # E = sqrt(pt² cosh²(y) + m²), but simpler: mt*cosh(y) where mt = sqrt(pt² + m²)
+        mt = np.sqrt(pt**2 + m**2)
+        p4s[i, 0] = mt * np.cosh(y)  # E
+        p4s[i, 1] = pt * np.cos(phi)  # px
+        p4s[i, 2] = pt * np.sin(phi)  # py  
+        p4s[i, 3] = mt * np.sinh(y)  # pz
+    
+    # z_i = 1 for all particles
+    zs = np.ones(M)
+    
+    # compute θ_ij = (p_i + p_j)² manually
+    metric = np.array([1, -1, -1, -1])
+    m2 = np.array([np.sum(p4s[i] * p4s[i] * metric) for i in range(M)])
+    
+    thetas = np.zeros((M, M))
+    for i in range(M):
+        for j in range(M):
+            dot_ij = np.sum(p4s[i] * p4s[j] * metric)
+            thetas[i, j] = m2[i] + m2[j] + 2 * dot_ij
+    
+    assert epsilon_diff(kzs, zs, 10**-14)
+    assert epsilon_diff(kthetas, thetas, 10**-10)
